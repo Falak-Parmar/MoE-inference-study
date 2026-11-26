@@ -348,31 +348,64 @@ def _view(buf: HostBuffer, entry, shape, dtype):
 # ─────────────────────────────────────────────────────────────────────────────
 
 def max_safe_capacity(index: ExpertIndex, device=None, fraction: float = 0.95,
-                      reserve_gb: float = 0.6, ram_reserve_gb: float = 3.0,
+                      reserve_gb: float = 0.6, ram_reserve_gb: float = 1.5,
                       shared_fraction: float = 0.5) -> int:
     """Largest K whose bank fits in GPU memory right now: the smaller of ``fraction`` of
     the GPU's memory and the memory free now, minus a reserve for KV cache and activations
     (call after ``load_model``, before any bank exists).
 
-    An integrated GPU (``xpu``) has no memory of its own: every byte it uses is system RAM.
-    There the bank must also fit (a) in the RAM free now, keeping ``ram_reserve_gb`` for
-    Windows, Python and the staging buffers, and (b) in Windows' shared GPU memory, which
-    is ``shared_fraction`` (half) of physical RAM, less what PyTorch already holds on the
-    GPU. K is also kept below 512 there, because the GU bank of 512 experts is exactly 4 GiB
-    and Intel GPUs refuse single allocations of that size by default."""
+    An integrated GPU (``xpu``) has no memory of its own: every byte it uses is system RAM,
+    and the free / total memory its driver reports is not usable as a limit (Intel drivers
+    often report 0 free for an iGPU). There the bank must fit (a) in the RAM free now,
+    keeping ``ram_reserve_gb`` for Windows, Python and the staging buffers, and (b) in
+    Windows' shared GPU memory, which is ``fraction`` of ``shared_fraction`` (half) of
+    physical RAM, less what every process already uses of it (Windows' own counter; if it
+    cannot be read, only what PyTorch holds). K is also kept below 512 there, because the
+    GU bank of 512 experts is exactly 4 GiB and Intel GPUs refuse single allocations of that
+    size by default. Each limit is printed."""
     d = torch.device(device) if device is not None else default_device()
-    free, total = _mem_get_info(d)
-    budget = min(total * fraction, free) - reserve_gb * 1e9
-    k_max = index.total_experts
-    if d.type == "xpu":
-        import psutil
-        vm = psutil.virtual_memory()
-        shared = vm.total * shared_fraction - torch.xpu.memory_reserved(d)
-        budget = min(budget, vm.available - ram_reserve_gb * 1e9 - reserve_gb * 1e9,
-                     shared - reserve_gb * 1e9)
-        gu_bytes = 2 * index.intermediate * index.hidden * torch.tensor([], dtype=index.dtype).element_size()
-        k_max = min(k_max, (XPU_MAX_ALLOC - 1) // gu_bytes)
-    return int(max(0, min(k_max, budget // index.expert_bytes)))
+    if d.type != "xpu":
+        free, total = _mem_get_info(d)
+        budget = min(total * fraction, free) - reserve_gb * 1e9
+        return int(max(0, min(index.total_experts, budget // index.expert_bytes)))
+
+    import psutil
+    vm = psutil.virtual_memory()
+    shared_total = vm.total * shared_fraction
+    in_use = _shared_gpu_in_use()
+    in_use_src = "Windows counter, all processes"
+    if in_use is None:
+        in_use, in_use_src = torch.xpu.memory_reserved(d), "PyTorch only: counter unreadable"
+    shared_budget = shared_total * fraction - in_use - reserve_gb * 1e9
+    ram_budget = vm.available - ram_reserve_gb * 1e9 - reserve_gb * 1e9
+    gu_bytes = 2 * index.intermediate * index.hidden * torch.tensor([], dtype=index.dtype).element_size()
+    limits = {"shared GPU memory": shared_budget // index.expert_bytes,
+              "free RAM": ram_budget // index.expert_bytes,
+              "4 GiB allocation": (XPU_MAX_ALLOC - 1) // gu_bytes,
+              "all experts": index.total_experts}
+    k = int(max(0, min(limits.values())))
+    print(f"[max_safe_capacity] shared GPU memory {shared_total / 1e9:.1f} GB, in use {in_use / 1e9:.2f} GB "
+          f"({in_use_src}) | RAM available {vm.available / 1e9:.1f} GB | "
+          f"driver reports total {_acc(d).get_device_properties(d).total_memory / 1e9:.1f} GB (not used)")
+    print("[max_safe_capacity] K limits: " + ", ".join(f"{n} {int(v)}" for n, v in limits.items())
+          + f" -> K = {k} (set by {min(limits, key=limits.get)})")
+    return k
+
+
+def _shared_gpu_in_use() -> float | None:
+    """Bytes of shared GPU memory in use by every process, from Windows' "GPU Adapter
+    Memory\\Shared Usage" performance counter (largest adapter). None if it cannot be read
+    (e.g. counter names are localised on non-English Windows)."""
+    import subprocess
+    cmd = ["powershell", "-NoProfile", "-Command",
+           r"(Get-Counter '\GPU Adapter Memory(*)\Shared Usage').CounterSamples | "
+           r"ForEach-Object { [int64]$_.CookedValue }"]
+    try:
+        out = subprocess.run(cmd, capture_output=True, text=True, timeout=60).stdout
+        vals = [int(v) for v in out.split()]
+        return float(max(vals)) if vals else None
+    except Exception:
+        return None
 
 
 def max_host_capacity(index: ExpertIndex, fraction: float = 0.5, reserve_gb: float = 4.0) -> int:
