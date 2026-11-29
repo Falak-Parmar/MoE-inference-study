@@ -195,7 +195,7 @@ def axis2(docs):
         for i, stream in enumerate(streams):
             d = rr[rr.stream == stream]
             for ax, col, yl in [(axes[i, 0], "decode_tok_s", "decode tokens / s"),
-                                (axes[i, 1], "io_s", "disk-read time (s)")]:
+                                (axes[i, 1], "io_s", "expert-load time (s)")]:
                 _grouped_bars(ax, d, "policy", col, policies)
                 ax.set_ylabel(yl); ax.set_title(f"{stream}: {yl} at K={int(d.K.iloc[0])}")
         axes[0, 0].legend()
@@ -335,10 +335,41 @@ def axis5(docs):
         fig.suptitle("Tiering strategies: timed runs")
         fig.tight_layout()
         figs["timing"] = fig
+
+    # Windows only: the same runs with and without the RAM tier between VRAM and disk.
+    alt = rs.table(None, "runs_all", docs)
+    if len(alt) and "ram_tier" in alt:
+        alt = alt.assign(group=alt.strategy + "\nB=" + alt.B.astype(int).astype(str))
+        order = list(dict.fromkeys(alt.sort_values(["B"], kind="stable").group))
+        devices = list(dict.fromkeys(alt.device))
+        three = alt[alt.ram_tier > 0]
+        fig, axes = plt.subplots(1, 2, figsize=(14, 4.5))
+        bars = [(dev, tier) for dev in devices for tier in ("two", "three")]
+        width = 0.8 / len(bars)
+        for i, (dev, tier) in enumerate(bars):
+            d = alt[(alt.device == dev) & ((alt.ram_tier > 0) == (tier == "three"))].set_index("group").reindex(order)
+            n = int(three[three.device == dev].ram_tier.max()) if (three.device == dev).any() else 0
+            label = _label(dev) + (f" · + RAM tier ({n} experts)" if tier == "three" else " · fast memory + disk")
+            pos = np.arange(len(order)) + (i - (len(bars) - 1) / 2) * width
+            axes[0].bar(pos, d.decode_tok_s.to_numpy(dtype=float), width * 0.92, color=COLORS.get(dev, "grey"),
+                        alpha=1.0 if tier == "two" else 0.55, hatch=None if tier == "two" else "//",
+                        edgecolor="white", label=label)
+        axes[0].set_xticks(np.arange(len(order))); axes[0].set_xticklabels(order)
+        axes[0].grid(axis="x", visible=False)
+        axes[0].set_ylabel("decode tokens / s"); axes[0].set_title("Decode throughput with and without a RAM tier")
+        axes[0].legend()
+        _grouped_bars(axes[1], three, "group", "ram_hit_rate", order)
+        axes[1].set_xticklabels(order, rotation=0, ha="center")
+        axes[1].set_ylim(0, 1); axes[1].set_ylabel("share of fast-tier misses served from RAM")
+        axes[1].set_title("RAM-tier hit rate")
+        axes[1].legend()
+        fig.suptitle("Three tiers (fast memory / RAM / disk), Windows only")
+        fig.tight_layout()
+        figs["ram_tier"] = fig
     return figs
 
 
-def axis7(docs):
+def axis6(docs):
     figs = {}
     p = rs.table(None, "prediction", docs)
     if len(p):
@@ -358,7 +389,8 @@ def axis7(docs):
             ax.set_title(f"predict layer L+{d} from layer L")
             ax.set_xlabel("experts predicted per token (P)"); ax.set_ylim(0, 1)
         axes[0, 0].set_ylabel("decode accuracy")
-        axes[0, -1].legend(loc="lower right", title="dashed line: previous-token recall")
+        axes[0, -1].legend(loc="upper left", bbox_to_anchor=(1.02, 1), borderaxespad=0,
+                           title="dashed line: previous-token recall")
         fig.suptitle("Router-based expert prediction (decode)")
         fig.tight_layout()
         figs["prediction"] = fig
@@ -380,7 +412,7 @@ def axis7(docs):
     return figs
 
 
-def axis8(docs):
+def axis7(docs):
     figs = {}
     r = rs.table(None, "runs", docs)
     if not len(r):
@@ -412,7 +444,7 @@ def axis8(docs):
 AXES = {
     "axis-1-cache-capacity": axis1, "axis-2-eviction-policies": axis2, "axis-3-prefill-chunking": axis3,
     "axis-4-io-compute-overlap": axis4, "axis-5-memory-tiering": axis5,
-    "axis-7-router-prefetching": axis7, "axis-8-batch-contention": axis8,
+    "axis-6-router-prefetching": axis6, "axis-7-batch-contention": axis7,
 }
 
 

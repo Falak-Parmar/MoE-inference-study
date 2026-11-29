@@ -1,6 +1,8 @@
 # Experiments
 
-One folder per research axis. Axis 6 (mixed-precision tiering) was cancelled. Each folder has:
+One folder per research axis, Axes 1-7. Every axis has been run in full on all three devices (Mac,
+Windows dGPU, Windows iGPU); each folder's `README.md` has its results, and [`Report.md`](../Report.md)
+the full write-up. Each folder has:
 
 ```
 axis-N-name/
@@ -16,15 +18,20 @@ axis-N-name/
   figures/*.png             # report figures, every device on the same graph
 ```
 
-| Axis | Folder | Question |
-|---|---|---|
-| 1 | `axis-1-cache-capacity` | At what cache capacity K does the working set saturate? |
-| 2 | `axis-2-eviction-policies` | Is routing local enough to justify smarter eviction than LRU / FIFO? |
-| 3 | `axis-3-prefill-chunking` | Which prefill chunk size amortises expert loads best? |
-| 4 | `axis-4-io-compute-overlap` | How much expert-read latency can compute hide? |
-| 5 | `axis-5-memory-tiering` | Which experts should live in unified memory, and should that set change? |
-| 7 | `axis-7-router-prefetching` | Can the router predict upcoming experts well enough to prefetch them? |
-| 8 | `axis-8-batch-contention` | Does batching destroy the locality an expert cache relies on? |
+| Axis | Folder | Question | Answer (all three devices) |
+|---|---|---|---|
+| 1 | [`axis-1-cache-capacity`](axis-1-cache-capacity/) | At what cache capacity K does the working set saturate? | Knee at K = 128 (one token's 8 experts per layer), then no plateau; I/O stays the bottleneck |
+| 2 | [`axis-2-eviction-policies`](axis-2-eviction-policies/) | Is routing local enough to justify smarter eviction than LRU / FIFO? | No: LRU is best at small K and after topic changes; decayed LFU wins only from K = 384 |
+| 3 | [`axis-3-prefill-chunking`](axis-3-prefill-chunking/) | Which prefill chunk size amortises expert loads best? | The whole prompt: TTFT falls monotonically, 26-51× faster than token by token |
+| 4 | [`axis-4-io-compute-overlap`](axis-4-io-compute-overlap/) | How much expert-read latency can compute hide? | Of one miss: 94% (iGPU), 42% (Mac), 0% (dGPU); parallel reads help more |
+| 5 | [`axis-5-memory-tiering`](axis-5-memory-tiering/) | Which experts should live in fast memory, and should that set change? | Dynamic (LRU) beats pinning a hot set up to B = 576; RAM tier only testable small |
+| 6 | [`axis-6-router-prefetching`](axis-6-router-prefetching/) | Can the router predict upcoming experts well enough to prefetch them? | Yes: 80% recall two layers ahead; +57% / +24% / +16% decode speed |
+| 7 | [`axis-7-batch-contention`](axis-7-batch-contention/) | Does batching destroy the locality an expert cache relies on? | Yes from B = 4 (0% hits); throughput U-shaped, best B = 2 (Mac) or 16 (Windows) |
+
+**Numbering.** A planned mixed-precision tiering axis was dropped before any runs. Router-guided
+prefetching and batch contention were numbered Axes 7 and 8 until 2026-11-29 (folders
+`axis-7-router-prefetching` and `axis-8-batch-contention`); notebook outputs saved before then still
+show those paths.
 
 ## Shared code
 
@@ -108,10 +115,12 @@ its axis's `Mac.ipynb` with `mc` replaced by `tc`. Policies, replay and the reco
   attention mask), every step synchronised; `max_safe_capacity` reads the free VRAM once at load;
   `system_info` records the GPU, VRAM, CUDA, torch and transformers versions and the read mode.
 * **On the iGPU** (`xpu`) the "GPU memory" is system RAM that Windows lets the integrated GPU use
-  (at most half of RAM; the Arc iGPU has only a 128 MB carve-out of its own). So
-  `max_safe_capacity` also caps the bank by the RAM free at load and by that shared-memory limit,
-  and keeps K below 512, because Intel GPUs refuse single allocations of 4 GiB or more by default
-  (the GU bank of 512 experts is exactly 4 GiB). The copy into a slot is memory-to-memory, not a
+  (at most half of RAM; the Arc iGPU has only a 128 MB carve-out of its own). So there
+  `max_safe_capacity` ignores the free memory the driver reports and takes the smallest of: the
+  shared GPU memory less what every process already uses of it (Windows' "GPU Adapter Memory"
+  counter), the RAM available at load less 2.1 GB, and K < 512, because Intel GPUs refuse single
+  allocations of 4 GiB or more by default (the GU bank of 512 experts is exactly 4 GiB). It prints
+  each limit and which one set K. The copy into a slot is memory-to-memory, not a
   PCIe transfer, but is still timed as `h2d_s`. `HostTier` stays pageable there (PyTorch's pinned
   allocator would round a multi-GB block up to a power of two); `system_info` records the GPU name,
   its reported memory and the driver version instead of VRAM and CUDA.
@@ -162,8 +171,8 @@ set "MOE_SMOKE=1" && jupyter nbconvert --to notebook --execute --output-dir expe
    `models/OLMoE-1B-7B-0125-Instruct/`, downloaded beforehand.
 3. Close other programs, browsers especially: on this machine the expert bank, the RAM tier and
    every other program share the same 16 GB. Each notebook reads the free shared GPU memory and RAM
-   once at load and times only the K values whose bank fits (about K ≤ 400-500 on 16 GB); larger K
-   come from exact replay. Open `Windows_IGPU.ipynb` and **Run All**. It writes
+   once at load and times only the K values whose bank fits (K = 268-420 in our runs on 16 GB);
+   larger K come from exact replay. Open `Windows_IGPU.ipynb` and **Run All**. It writes
    `results/windows-igpu.json`.
 
 Quick check (`MOE_SMOKE=1`, from a Command Prompt; in PowerShell use `$env:MOE_SMOKE=1`):
@@ -229,9 +238,9 @@ memory on the iGPU. Record anything about the RAM tier as extra columns (for exa
 | 4 | `runs` (one row per mode) | `mode`, `decode_tok_s`, `io_s` |
 | 5 | `runs` (timed; one row per budget, strategy) | `B` (experts in fast memory), `strategy` (`static` / `hybrid` / `dynamic`), `hit_rate`, `GB_loaded`, `decode_tok_s`, `ttft_mean_s`, `startup_s` (preloading pinned experts) |
 | 5 | `replay` | `B`, `strategy`, `hit_rate`, `GB_read` |
-| 7 | `prediction` (one row per phase, predictor, lookahead, P, layer) | `phase`, `predictor`, `lookahead` (0 = previous-token baseline), `P` (experts predicted), `layer`, `n` (calls averaged), `precision`, `recall` |
-| 7 | `runs` (one row per prefetch mode) | `mode`, `P`, `lookahead`, `threads`, `decode_tok_s`, `demand_load_s`, `prefetch_wait_s`, `stall_s` = demand + wait, `useful`, `wasted` (prefetched experts) |
-| 8 | `runs` (one row per K, batch size) | `K`, `B`, `agg_tok_s` (all requests), `per_req_tok_s`, `decode_hit_rate`, `loads_per_step`, `reloads_per_step` (thrash), `step_footprint` (cache lookups per step), `step_p50_ms` |
+| 6 | `prediction` (one row per phase, predictor, lookahead, P, layer) | `phase`, `predictor`, `lookahead` (0 = previous-token baseline), `P` (experts predicted), `layer`, `n` (calls averaged), `precision`, `recall` |
+| 6 | `runs` (one row per prefetch mode) | `mode`, `P`, `lookahead`, `threads`, `decode_tok_s`, `demand_load_s`, `prefetch_wait_s`, `stall_s` = demand + wait, `useful`, `wasted` (prefetched experts) |
+| 7 | `runs` (one row per K, batch size) | `K`, `B`, `agg_tok_s` (all requests), `per_req_tok_s`, `decode_hit_rate`, `loads_per_step`, `reloads_per_step` (thrash), `step_footprint` (cache lookups per step), `step_p50_ms` |
 
 Mode, policy and strategy labels are free text, but use the Mac labels for the same setting
 (`sync-1`, `overlap-4`, `LRU`, `RSA-H1024`, `P8-d2`, ...) so bars line up.
@@ -249,7 +258,7 @@ its corner which devices it contains.
 | 1 | `working_set` | τ (log2) | W(τ) | device; 128 = one token | `working_set` |
 | 1 | `cold_vs_steady` | K | hit rate | solid = steady (requests 1+), dashed = cold (request 0) | `per_request` |
 | 2 | `hit_vs_K` | K | hit rate | colour = policy; columns = device; rows = sustained, domain shift, post-shift | `sweep` |
-| 2 | `real_cost` | policy | decode tok/s, disk-read time | grouped bars by device; rows = stream | `real_runs` |
+| 2 | `real_cost` | policy | decode tok/s, expert-load time (`io_s`; on Windows disk + host-to-GPU copy) | grouped bars by device; rows = stream | `real_runs` |
 | 3 | `chunking` | C (log2, then `full`) | 3 panels: TTFT (log), GB read, scratch GB | device; line style = K; mean over prompts | `runs` |
 | 3 | `distinct` | C | distinct experts per layer call; chunk footprint | device; uniform-routing curve; K lines | `runs` |
 | 4 | `read_latency` | m | median ms | device; panel per thread count | `micro_reads` |
@@ -257,9 +266,10 @@ its corner which devices it contains.
 | 4 | `throughput` | mode | decode tok/s; I/O time | grouped bars by device | `runs` |
 | 5 | `hit_rate` | B | hit rate | device; line = replay, star = timed run; panel per strategy | `replay`, `runs` |
 | 5 | `timing` | B | rows: decode tok/s, TTFT, startup s | device; column per strategy | `runs` |
-| 7 | `prediction` | P | recall (solid), precision (dotted), decode | device; dashed = previous-token recall; panel per lookahead | `prediction` |
-| 7 | `prefetch_cost` | mode | decode tok/s; stall s; share of prefetches wasted | grouped bars by device | `runs` |
-| 8 | `batching` | B (log2) | 4 panels: aggregate tok/s, decode hit rate, loads per step, lookups per step | device; line style = K; K and no-sharing reference lines | `runs` |
+| 5 | `ram_tier` | strategy and B | decode tok/s with and without the RAM tier; RAM-tier hit rate | device; hatched = with RAM tier (Windows only) | `runs_all` |
+| 6 | `prediction` | P | recall (solid), precision (dotted), decode | device; dashed = previous-token recall; panel per lookahead | `prediction` |
+| 6 | `prefetch_cost` | mode | decode tok/s; stall s; share of prefetches wasted | grouped bars by device | `runs` |
+| 7 | `batching` | B (log2) | 4 panels: aggregate tok/s, decode hit rate, loads per step, lookups per step | device; line style = K; K and no-sharing reference lines | `runs` |
 
 **Making them.** Notebooks show these figures for every device whose file is in `results/`, but do
 not save them. Once all devices have committed their results, run this from the repository root. It
@@ -272,7 +282,7 @@ python -m moe.figures
 To draw only some axes:
 
 ```bash
-python -m moe.figures axis-1-cache-capacity axis-8-batch-contention
+python -m moe.figures axis-1-cache-capacity axis-7-batch-contention
 ```
 
 (Without `pip install -e .`, prefix the command with `PYTHONPATH=src`.)
@@ -288,5 +298,11 @@ Routing-derived metrics (hit rates by replay, working set, footprints, predictio
 the model and prompts, not the hardware. They should nearly coincide across devices, and a gap there
 points to a precision or implementation difference worth reporting.
 
-The current `results/mac.json` files come from the 2026-11-07 full run (commit 918204b). They were
-converted from that run's CSV files; the notebooks' saved outputs are from the same run.
+**Where the current results come from.** Each results file records its own date, code commit and
+system; the notebooks' saved outputs are from the same runs.
+
+| Device | Machine | Framework | Runs |
+|---|---|---|---|
+| `mac` | Apple M4, 16 GB unified memory | MLX 0.32.2, F16 | 2026-11-07, every axis (commit 918204b; converted from that run's CSV files) |
+| `windows-dgpu` | NVIDIA RTX 5050 Laptop (8 GB VRAM), 16 GB RAM | PyTorch 2.11 + CUDA 12.8, BF16 | 2026-11-09; Axis 5 re-run 2026-11-13 |
+| `windows-igpu` | Intel Core Ultra 5 125H, Arc iGPU, 16 GB shared | PyTorch 2.14 XPU, BF16 | 2026-11-27; Axis 2 re-run 2026-11-28 |

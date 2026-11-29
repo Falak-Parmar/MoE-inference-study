@@ -3,7 +3,9 @@
 **Research Question:** How does expert placement across GPU VRAM, system RAM, and storage affect inference latency and throughput?
 **Hypothesis:** A multi-tier hierarchical cache outperforms single-tier caching by keeping frequently reused experts in the fastest tier, staging warm experts in an intermediate tier, and falling back to disk storage only for cold tails.
 
-## Notebook
+**Answer:** Mostly not supported at realistic budgets. **Adapting beats pinning:** a dynamic (LRU) or hybrid fast tier beats pinning a profiled hot set at every budget up to 576 experts, because routing changes with the prompt. A RAM middle tier could only be tested small (90-111 experts) and helped only the static layout.
+
+## Notebooks
 
 `Mac.ipynb`: Mac / MLX, built on the shared `moe` package (`src/moe/mlx_cache.py`, the true K-slot disk-backed cache; see `experiments/README.md`).
 
@@ -14,8 +16,52 @@
 ### Method
 
 * **Mac has two tiers: unified memory and disk** (Windows has three: VRAM or shared GPU memory, RAM, disk; on the iGPU the first two are the same physical RAM).
-* At equal unified-memory budgets B = 192, 384, 576 experts, compare **static** (hottest experts from a profiling run pinned + 64 staging slots), **hybrid** (half pinned, half LRU) and **dynamic** (all LRU).
-* Profiling and evaluation prompts are disjoint. Real timed runs plus an exact-replay budget curve.
+* At equal fast-tier budgets B = 192, 384, 576 experts, compare **static** (hottest experts from a profiling run pinned + 64 staging slots), **hybrid** (half pinned, half LRU) and **dynamic** (all LRU).
+* Profiling and evaluation prompts are disjoint. Real timed runs for every budget whose bank fits in memory at load, plus an exact-replay budget curve (B = 128-768).
+
+### Results
+
+![Hit rate per strategy vs budget](figures/hit_rate.png)
+
+| Hit rate (replay, Mac; both Windows devices within 2 pt) | B = 128 | 192 | 256 | 384 | 512 | 576 | 768 |
+|---|---|---|---|---|---|---|---|
+| static | 13% | 23% | 32% | 49% | 67% | 74% | **90%** |
+| hybrid | 13% | 25% | **47%** | **60%** | **71%** | **77%** | 89% |
+| dynamic | **35%** | **37%** | **47%** | **60%** | **71%** | 76% | 88% |
+
+* **Dynamic or hybrid beats static at every budget up to 576.** Pinning a fixed hot set only wins once three quarters of the model fits (B = 768).
+
+![Decode speed, TTFT and start-up per strategy](figures/timing.png)
+
+Timed decode tok/s without a RAM tier (fast tier + disk only):
+
+| Device | B | static | hybrid | dynamic |
+|---|---|---|---|---|
+| Mac | 192 | 2.89 | 3.03 | **3.32** |
+| Mac | 384 | 4.02 | **4.79** | 4.46 |
+| Windows dGPU | 192 | 2.09 | 2.20 | **2.68** |
+| Windows dGPU | 384 | 3.11 | 4.12 | **4.39** |
+| Windows iGPU | 192 | 1.39 | 1.44 | **1.69** |
+
+* At B = 192 dynamic is fastest on every device. At B = 384, where hybrid and dynamic have the same hit rate (60%), hybrid is fastest on the Mac and dynamic on the dGPU.
+* Static and hybrid pay a start-up preload (up to 2.4 s on the Mac at B = 384); dynamic pays none.
+* Budgets above the largest safe K at load (Mac 414, dGPU 453, iGPU 361) are replay-only: B = 576 everywhere and B = 384 on the iGPU.
+
+![RAM tier](figures/ram_tier.png)
+
+Windows only: decode tok/s with the RAM tier vs without, and the share of fast-tier misses served from RAM:
+
+| Device | B | RAM tier | static | hybrid | dynamic |
+|---|---|---|---|---|---|
+| Windows dGPU (pinned RAM) | 384 | 90 experts | +15% (22% from RAM) | -6% (0%) | -6% (0%) |
+| Windows dGPU (pinned RAM) | 192 | 90 experts | -7% (8%) | -10% (2%) | -5% (0%) |
+| Windows iGPU (pageable RAM) | 192 | 111 experts | +11% (24%) | +2% (11%) | -7% (0%) |
+
+* **The RAM tier could not be tested at a useful size.** The laptops had only ~5 GB of RAM available, so the tier held 90 (dGPU) or 111 (iGPU) experts instead of the planned 512 / 256. A tier smaller than the fast tier's dynamic part catches almost nothing for dynamic and little for hybrid, and where it catches nothing it costs 5-10% throughput.
+* It does help **static**, whose fast tier is mostly pinned: +15% on the dGPU at B = 384 and +11% on the iGPU at B = 192.
+* Testing whether a large middle tier pays off needs a machine with more free RAM.
+
+Full discussion: [Report.md, Axis 5](../../Report.md#6-axis-5-memory-tiering).
 
 ### Running
 
