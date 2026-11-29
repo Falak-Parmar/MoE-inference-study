@@ -60,12 +60,12 @@ REQUIRED = {
         "runs": ["B", "strategy", "hit_rate", "GB_loaded", "decode_tok_s", "ttft_mean_s", "startup_s"],
         "replay": ["B", "strategy", "hit_rate", "GB_read"],
     },
-    "axis-7-router-prefetching": {
+    "axis-6-router-prefetching": {
         "prediction": ["phase", "predictor", "lookahead", "P", "layer", "n", "precision", "recall"],
         "runs": ["mode", "P", "lookahead", "threads", "decode_tok_s", "demand_load_s",
                  "prefetch_wait_s", "stall_s", "useful", "wasted"],
     },
-    "axis-8-batch-contention": {
+    "axis-7-batch-contention": {
         "runs": ["K", "B", "agg_tok_s", "per_req_tok_s", "decode_hit_rate", "loads_per_step",
                  "reloads_per_step", "step_footprint", "step_p50_ms"],
     },

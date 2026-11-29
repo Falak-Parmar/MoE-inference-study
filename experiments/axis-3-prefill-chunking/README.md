@@ -3,7 +3,9 @@
 **Research Question:** What is the optimal chunk size that maximizes expert reuse without exhausting the tight memory budget?
 **Hypothesis:** As chunk size increases ($1 \to 128$), Time to First Token (TTFT) drops non-linearly because the probability of inter-token expert reuse within the chunk approaches 1. However, beyond $C = 128$, the set of unique requested experts exceeds cache capacity, forcing scratchpad memory expansion or intra-chunk evictions.
 
-## Notebook
+**Answer:** Not supported. TTFT falls monotonically **all the way to whole-prompt prefill** on every device (26-51× faster than token by token); there is no optimum near C = 128. Prefill whole prompts.
+
+## Notebooks
 
 `Mac.ipynb`: Mac / MLX, built on the shared `moe` package (`src/moe/mlx_cache.py`, the true K-slot disk-backed cache; see `experiments/README.md`).
 
@@ -14,8 +16,27 @@
 ### Method
 
 * Two long passages written for this axis, trimmed to exactly 512 tokens.
-* Sweep chunk size C = 1 ... 512 and the whole prompt, at K = 128, 256, 512, each from a cold cache.
+* Sweep chunk size C = 1 ... 512 and the whole prompt, at K = 128 and 256, each from a cold cache. K = 512 is in the configuration but its bank did not fit in memory at load on any device, so it was skipped.
 * Outputs: TTFT, GB read during prefill, reuse ratio (assignments per load), distinct experts per layer call vs uniform routing, chunk footprint across 16 layers vs K, grouped (intra-chunk evicting) calls, scratch memory.
+
+### Results
+
+![TTFT, GB read and scratch memory vs chunk size](figures/chunking.png)
+
+| TTFT at K = 128 | C = 1 | 16 | 128 | 512 | whole prompt | speed-up (C = 1 → whole) |
+|---|---|---|---|---|---|---|
+| Mac | 169 s | 79 s | 24 s | 10.9 s | 6.4 s | 26× |
+| Windows dGPU | 231 s | 101 s | 21 s | 8.3 s | 4.5 s | 51× |
+| Windows iGPU | 362 s | 157 s | 33 s | 13.7 s | 7.5 s | 48× |
+
+* **TTFT falls monotonically to whole-prompt prefill on every device.** There is no optimum near C = 128, so the hypothesis is not supported.
+* **Why:** from C = 4 a single chunk already needs more experts across the 16 layers than the cache holds (345 > 256), so nothing carries over from one chunk to the next anyway. Larger chunks simply read each expert fewer times: bytes read fall from ~580 GB (C = 1) to ~13 GB (whole prompt).
+* Scratch memory stays small (under 0.25 GB) even for the whole prompt, so the "scratchpad expansion" in the hypothesis never becomes a constraint.
+* On the iGPU, K = 256 with C = 256 / 512 is slower than K = 128: the larger bank left little RAM free on the 16 GB laptop. Bytes read are unaffected.
+
+![Distinct experts per chunk](figures/distinct.png)
+
+Full discussion: [Report.md, Axis 3](../../Report.md#4-axis-3-prefill-chunk-size).
 
 ### Running
 

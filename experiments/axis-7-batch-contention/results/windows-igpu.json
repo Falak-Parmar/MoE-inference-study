@@ -1,6 +1,6 @@
 {
  "schema": 1,
- "axis": "axis-8-batch-contention",
+ "axis": "axis-7-batch-contention",
  "device": "windows-igpu",
  "created": "2026-11-27T04:40:20",
  "git_commit": "8e892a3",
@@ -22,7 +22,7 @@
  "config": {
   "SMOKE": false,
   "DEVICE": "windows-igpu",
-  "AXIS": "axis-8-batch-contention",
+  "AXIS": "axis-7-batch-contention",
   "BATCH_SIZES": [
    1,
    2,
