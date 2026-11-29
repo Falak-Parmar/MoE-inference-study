@@ -1,8 +1,17 @@
 # Expert Caching for Mixture-of-Experts Inference from Disk
 
-**DS635 course project, Semester 3. Team S.U.R.F.:** Falak Parmar, Shrey Pandya, Rajvi Bujad,
-Ummesalma Diwan. Results as of 2026-11-29 (`main` at
-d23a41d plus the `report` branch).
+**DS635 course project, Semester 3.**
+
+**Team S.U.R.F.**
+
+| Student | Student ID |
+|---|---|
+| Ummesalma Diwan | 202518017 |
+| Shrey Pandya | 202518045 |
+| Rajvi Bujad | 202518048 |
+| Falak Parmar | 202518053 |
+
+Results as of 2026-11-29.
 
 ## Summary
 

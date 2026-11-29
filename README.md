@@ -1,6 +1,15 @@
 # MoE Inference System: Expert Caching from Disk
 
-**DS635 course project, Semester 3. Team S.U.R.F.:** Falak Parmar, Shrey Pandya, Rajvi Bujad, Ummesalma Diwan.
+**DS635 course project, Semester 3.**
+
+**Team S.U.R.F.**
+
+| Student | Student ID |
+|---|---|
+| Ummesalma Diwan | 202518017 |
+| Shrey Pandya | 202518045 |
+| Rajvi Bujad | 202518048 |
+| Falak Parmar | 202518053 |
 
 Mixture-of-Experts (MoE) models activate only a few experts per token, so a machine whose memory
 cannot hold the whole model can keep a **cache of K experts** in fast memory and read the rest from
