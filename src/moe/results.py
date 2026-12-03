@@ -51,21 +51,12 @@ REQUIRED = {
         "runs": ["K", "C", "C_num", "prompt", "ttft_s", "GB_loaded", "scratch_GB",
                  "distinct_per_call", "chunk_footprint"],
     },
-    "axis-4-io-compute-overlap": {
-        "micro_reads": ["threads", "m", "ms"],
-        "calls_by_m": ["mode", "phase", "m", "calls", "t_moe_ms"],
-        "runs": ["mode", "decode_tok_s", "io_s"],
-    },
-    "axis-5-memory-tiering": {
-        "runs": ["B", "strategy", "hit_rate", "GB_loaded", "decode_tok_s", "ttft_mean_s", "startup_s"],
-        "replay": ["B", "strategy", "hit_rate", "GB_read"],
-    },
-    "axis-6-router-prefetching": {
+    "axis-4-router-prefetching": {
         "prediction": ["phase", "predictor", "lookahead", "P", "layer", "n", "precision", "recall"],
         "runs": ["mode", "P", "lookahead", "threads", "decode_tok_s", "demand_load_s",
                  "prefetch_wait_s", "stall_s", "useful", "wasted"],
     },
-    "axis-7-batch-contention": {
+    "axis-5-batch-contention": {
         "runs": ["K", "B", "agg_tok_s", "per_req_tok_s", "decode_hit_rate", "loads_per_step",
                  "reloads_per_step", "step_footprint", "step_p50_ms"],
     },

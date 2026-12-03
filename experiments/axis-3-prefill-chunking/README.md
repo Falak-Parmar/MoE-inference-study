@@ -21,7 +21,7 @@
 
 ### Results
 
-![TTFT, GB read and scratch memory vs chunk size](figures/chunking.png)
+![TTFT and GB read vs chunk size](figures/chunking.png)
 
 | TTFT at K = 128 | C = 1 | 16 | 128 | 512 | whole prompt | speed-up (C = 1 → whole) |
 |---|---|---|---|---|---|---|
@@ -31,12 +31,11 @@
 
 * **TTFT falls monotonically to whole-prompt prefill on every device.** There is no optimum near C = 128, so the hypothesis is not supported.
 * **Why:** from C = 4 a single chunk already needs more experts across the 16 layers than the cache holds (345 > 256), so nothing carries over from one chunk to the next anyway. Larger chunks simply read each expert fewer times: bytes read fall from ~580 GB (C = 1) to ~13 GB (whole prompt).
-* Scratch memory stays small (under 0.25 GB) even for the whole prompt, so the "scratchpad expansion" in the hypothesis never becomes a constraint.
 * On the iGPU, K = 256 with C = 256 / 512 is slower than K = 128: the larger bank left little RAM free on the 16 GB laptop. Bytes read are unaffected.
 
-![Distinct experts per chunk](figures/distinct.png)
+![Chunk footprint vs chunk size](figures/chunk_footprint.png)
 
-Full discussion: [Report.md, Axis 3](../../Report.md#4-axis-3-prefill-chunk-size).
+Full discussion: [Report.md, Axis 3](../../Report.md#5-axis-3-prefill-chunk-size).
 
 ### Running
 

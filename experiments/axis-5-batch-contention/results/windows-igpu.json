@@ -1,0 +1,202 @@
+{
+ "schema": 1,
+ "axis": "axis-5-batch-contention",
+ "device": "windows-igpu",
+ "created": "2026-11-27T04:40:20",
+ "git_commit": "8e892a3",
+ "system": {
+  "os": "Windows-11-10.0.26200-SP0",
+  "cpu": "Intel64 Family 6 Model 170 Stepping 4, GenuineIntel",
+  "ram_GB": 16.6,
+  "python": "3.12.10",
+  "torch": "2.14.0+xpu",
+  "transformers": "5.24.1",
+  "device": "xpu",
+  "expert_reads": "windows-unbuffered",
+  "gpu": "Intel(R) Arc(TM) Graphics",
+  "gpu_memory_GB": 8.41,
+  "gpu_memory": "shared system RAM",
+  "gpu_driver": "1.6.34938",
+  "xpu": "20260100"
+ },
+ "config": {
+  "SMOKE": false,
+  "DEVICE": "windows-igpu",
+  "AXIS": "axis-7-batch-contention",
+  "BATCH_SIZES": [
+   1,
+   2,
+   4,
+   8,
+   16
+  ],
+  "K_VALUES": [
+   256,
+   512
+  ],
+  "MAX_NEW_TOKENS": 32,
+  "CHECK_EXACTNESS": true,
+  "SAFE_K": 268
+ },
+ "prompts": {
+  "PROMPTS": {
+   "math": [
+    "What is 15% of 240, and how did you get it?",
+    "How many seconds are there in a week? Show the steps.",
+    "If a car uses 6 litres per 100 km, how much for 350 km?",
+    "What is the next number: 2, 6, 12, 20, 30, ...? Explain."
+   ],
+   "code": [
+    "Write a Python function that reverses the words in a sentence.",
+    "Write a Python function that counts vowels in a string.",
+    "Write a Python one-liner that flattens a list of lists.",
+    "Write a Python function that checks if a number is prime."
+   ],
+   "chat": [
+    "What is a good way to start learning to play the guitar?",
+    "Why do leaves change colour in the autumn?",
+    "What should I pack for a weekend hiking trip?",
+    "How can I make my mornings less rushed before work?"
+   ],
+   "writing": [
+    "Write a two-line poem about rain on a tin roof.",
+    "Write a one-paragraph story about a lost umbrella.",
+    "Describe the smell of fresh bread in two sentences.",
+    "Write a short thank-you note to a helpful neighbour."
+   ]
+  }
+ },
+ "notes": "",
+ "tables": {
+  "runs": {
+   "columns": [
+    "K",
+    "B",
+    "ttft_s",
+    "decode_s",
+    "agg_tok_s",
+    "per_req_tok_s",
+    "step_p50_ms",
+    "step_p95_ms",
+    "step_cv",
+    "union_per_layer",
+    "step_footprint",
+    "decode_hit_rate",
+    "reloads_per_step",
+    "loads_per_step",
+    "io_share",
+    "disk_s",
+    "h2d_s",
+    "peak_GB",
+    "token_match"
+   ],
+   "data": [
+    [
+     256,
+     1,
+     6.0275716,
+     17.6597901,
+     1.7554002525,
+     1.7554002525,
+     517.9785999999,
+     779.0559000005,
+     0.2152826462,
+     8.0,
+     128.0,
+     0.5105846774,
+     59.9677419355,
+     62.6451612903,
+     0.6014300867,
+     9.968308,
+     4.2671105,
+     4.182612992,
+     1.0
+    ],
+    [
+     256,
+     2,
+     8.5469269,
+     31.4307088,
+     1.972593122,
+     0.986296561,
+     937.7451999999,
+     1219.7333500003,
+     0.4600516513,
+     14.247983871,
+     227.9677419355,
+     0.5068628838,
+     111.0322580645,
+     112.4193548387,
+     0.5589176951,
+     15.2744901,
+     7.0500111,
+     4.190574592,
+     1.0
+    ],
+    [
+     256,
+     4,
+     6.5610728,
+     97.0970977,
+     1.277072157,
+     0.3192680393,
+     3122.2759000002,
+     3429.4624999998,
+     0.0635949332,
+     25.9556451613,
+     415.2903225806,
+     0.0,
+     414.4193548387,
+     415.2903225806,
+     0.8064421453,
+     55.4318928001,
+     28.0991631,
+     4.206499328,
+     1.0
+    ],
+    [
+     256,
+     8,
+     6.6537173,
+     131.8757852,
+     1.8805575233,
+     0.2350696904,
+     4331.5326000002,
+     4919.1599499995,
+     0.104033705,
+     38.2600806452,
+     612.1612903226,
+     0.0,
+     611.7419354839,
+     612.1612903226,
+     0.8006878917,
+     75.084415,
+     35.7597133,
+     4.245393408,
+     0.96875
+    ],
+    [
+     256,
+     16,
+     7.9268928,
+     179.7087509,
+     2.7600214097,
+     0.1725013381,
+     5785.0711999999,
+     7124.5395000001,
+     0.1204372147,
+     49.1592741935,
+     786.5483870968,
+     0.0,
+     786.3225806452,
+     786.5483870968,
+     0.8101347239,
+     101.3042603,
+     50.5837201001,
+     4.318163968,
+     0.9453125
+    ]
+   ]
+  }
+ }
+}

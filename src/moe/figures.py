@@ -94,6 +94,7 @@ def _devices_note(docs):
 def axis1(docs):
     figs = {}
     s = rs.table(None, "summary", docs)
+    s = s[s.decode_tok_s.notna()] if len(s) else s      # timed runs only: no replay-only K
     if len(s):
         fig, ax = plt.subplots(figsize=(11, 5))
         _device_lines(ax, s, "K", "hit_decode", "-", "o", " · decode")
@@ -103,9 +104,6 @@ def axis1(docs):
             if k is not None:
                 ax.axvline(k, color=COLORS.get(dev, "grey"), lw=1, alpha=0.5)
                 ax.text(k, 0.97, f" knee K={k:g}", color="#555", fontsize=8, va="top")
-        for k, txt in [(128, "8 / layer"), (384, "24 / layer")]:
-            ax.axvline(k, color="#999", ls="--", lw=1)
-            ax.text(k, 0.03, f" hypothesis {txt}", color="#555", fontsize=8)
         _log2_x(ax, s.K)
         ax.set_ylim(0, 1)
         ax.set_xlabel("global K (resident experts; per layer = K / 16)")
@@ -114,7 +112,7 @@ def axis1(docs):
         ax.legend(loc="upper left", bbox_to_anchor=(1.01, 1))
         figs["hit_rate_vs_K"] = fig
 
-        t = s.dropna(subset=["decode_tok_s"])
+        t = s
         fig, axes = plt.subplots(2, 2, figsize=(13, 8))
         panels = [("decode_tok_s", "Decode throughput", "tokens / s"),
                   ("ttft_mean_s", "Mean time to first token", "s"),
@@ -129,17 +127,6 @@ def axis1(docs):
         fig.suptitle("Timed runs vs cache capacity")
         fig.tight_layout()
         figs["time_vs_K"] = fig
-
-    w = rs.table(None, "working_set", docs)
-    if len(w):
-        fig, ax = plt.subplots(figsize=(9, 4.5))
-        _device_lines(ax, w, "tau", "W")
-        ax.axhline(128, color="#999", ls="--", lw=1)
-        ax.text(w.tau.min(), 128, " one token needs 8 x 16 = 128", color="#555", fontsize=8, va="bottom")
-        _log2_x(ax, w.tau)
-        ax.set_xlabel("window τ (generated tokens)"); ax.set_ylabel("distinct (layer, expert) in window")
-        ax.set_title("Decode working set W(τ)"); ax.legend()
-        figs["working_set"] = fig
 
     p = rs.table(None, "per_request", docs)
     if len(p):
@@ -159,48 +146,26 @@ def axis1(docs):
     return figs
 
 
+AXIS2_POLICIES = ["FIFO", "LRU", "LFU"]
+
+
 def axis2(docs):
     figs = {}
-    sw = rs.table(None, "sweep", docs)
-    if len(sw):
-        devices = list(dict.fromkeys(sw.device))
-        policies = list(dict.fromkeys(sw.policy))
-        rows = [("sustained", "hit_rate", "Sustained stream: hit rate"),
-                ("domain_shift", "hit_rate", "Domain-shift stream: hit rate"),
-                ("domain_shift", "post_shift", "Domain-shift: hit rate just after each switch")]
-        fig, axes = plt.subplots(len(rows), len(devices), figsize=(6.5 * len(devices), 12),
-                                 squeeze=False, sharey="row")
-        for j, dev in enumerate(devices):
-            for i, (stream, col, title) in enumerate(rows):
-                ax = axes[i, j]
-                d = sw[(sw.device == dev) & (sw.stream == stream)]
-                for k, pol in enumerate(policies):
-                    dd = d[d.policy == pol].sort_values("K")
-                    if len(dd) and dd[col].notna().any():
-                        ax.plot(dd.K, dd[col], "-o", color=SERIES[k % len(SERIES)], label=pol,
-                                lw=2.5 if pol.startswith("RSA") else 1.5)
-                _log2_x(ax, sw.K)
-                ax.set_title(f"{_label(dev)}\n{title}" if i == 0 else title)
-                ax.set_xlabel("global K"); ax.set_ylabel("hit rate")
-        axes[0, -1].legend(title="policy")
-        fig.suptitle("Eviction policies (exact replay of each device's own trace)")
-        fig.tight_layout()
-        figs["hit_vs_K"] = fig
-
     rr = rs.table(None, "real_runs", docs)
     if len(rr):
+        rr = rr[rr.policy.isin(AXIS2_POLICIES)]
         streams = list(dict.fromkeys(rr.stream))
-        policies = list(dict.fromkeys(rr.policy))
-        fig, axes = plt.subplots(len(streams), 2, figsize=(14, 4.5 * len(streams)), squeeze=False)
-        for i, stream in enumerate(streams):
+        fig, axes = plt.subplots(1, len(streams), figsize=(6.5 * len(streams), 4.5), squeeze=False, sharey=True)
+        for ax, stream in zip(axes[0], streams):
             d = rr[rr.stream == stream]
-            for ax, col, yl in [(axes[i, 0], "decode_tok_s", "decode tokens / s"),
-                                (axes[i, 1], "io_s", "expert-load time (s)")]:
-                _grouped_bars(ax, d, "policy", col, policies)
-                ax.set_ylabel(yl); ax.set_title(f"{stream}: {yl} at K={int(d.K.iloc[0])}")
+            _grouped_bars(ax, d, "policy", "hit_rate", AXIS2_POLICIES)
+            ax.set_xticklabels(AXIS2_POLICIES, rotation=0, ha="center")
+            ax.set_ylim(0, 1); ax.set_ylabel("hit rate")
+            ax.set_title(f"{stream.replace('_', ' ')} stream, K = {int(d.K.iloc[0])}")
         axes[0, 0].legend()
+        fig.suptitle("Eviction policies: measured hit rate (timed runs)")
         fig.tight_layout()
-        figs["real_cost"] = fig
+        figs["hit_rate"] = fig
     return figs
 
 
@@ -223,10 +188,9 @@ def axis3(docs):
         ax.set_xticklabels([str(t) if t != full_x or "full" not in set(g.C) else "full" for t in ticks])
         ax.set_xlabel("chunk size C (tokens)")
     Ks = sorted(g.K.unique())
-    fig, axes = plt.subplots(1, 3, figsize=(17, 4.8))
+    fig, axes = plt.subplots(1, 2, figsize=(13, 4.8))
     for ax, col, title, yl in [(axes[0], "ttft_s", "Time to first token (cold cache)", "s"),
-                               (axes[1], "GB_loaded", "Expert bytes read during prefill", "GB"),
-                               (axes[2], "scratch_GB", "Scratch memory (peak - bank - weights)", "GB")]:
+                               (axes[1], "GB_loaded", "Expert bytes read during prefill", "GB")]:
         for i, K in enumerate(Ks):
             _device_lines(ax, g[g.K == K], "x", col, STYLES[i % 4], MARKERS[i % 4], f" · K={K}")
         chunk_axis(ax)
@@ -238,138 +202,20 @@ def axis3(docs):
     fig.tight_layout()
     figs["chunking"] = fig
 
-    d = g.groupby(["device", "x"], sort=False)[["distinct_per_call", "chunk_footprint", "C_num"]].mean().reset_index()
-    fig, axes = plt.subplots(1, 2, figsize=(14, 4.5))
-    _device_lines(axes[0], d, "x", "distinct_per_call")
-    C = np.array(sorted(d.x.unique()), float)
-    n_tok = np.array([d[d.x == c].C_num.mean() for c in C])     # tokens per pass ('full' = prompt length)
-    axes[0].plot(C, 64 * (1 - (1 - 8 / 64) ** n_tok), color="#999", ls="--", lw=1, label="uniform routing")
-    axes[0].axhline(64, color="#999", lw=1)
-    axes[0].set_title("Distinct experts per layer call"); axes[0].set_ylabel("experts")
-    _device_lines(axes[1], d, "x", "chunk_footprint")
+    d = g.groupby(["device", "x"], sort=False)[["chunk_footprint"]].mean().reset_index()
+    fig, ax = plt.subplots(figsize=(9, 4.5))
+    _device_lines(ax, d, "x", "chunk_footprint")
     for K in Ks:
-        axes[1].axhline(K, color="#999", ls=":", lw=1)
-        axes[1].text(C.max(), K, f" K={K}", fontsize=8, color="#555", va="center")
-    axes[1].set_title("Chunk footprint: experts one chunk needs (16 layers)"); axes[1].set_ylabel("experts")
-    for ax in axes:
-        chunk_axis(ax); ax.legend()
+        ax.axhline(K, color="#999", ls=":", lw=1)
+        ax.text(1.0, K, f" K={K}", fontsize=8, color="#555", va="center", transform=ax.get_yaxis_transform())
+    ax.set_title("Chunk footprint: experts one chunk needs (16 layers)"); ax.set_ylabel("experts")
+    chunk_axis(ax); ax.legend()
     fig.tight_layout()
-    figs["distinct"] = fig
+    figs["chunk_footprint"] = fig
     return figs
 
 
 def axis4(docs):
-    figs = {}
-    m = rs.table(None, "micro_reads", docs)
-    if len(m):
-        mt = m.groupby(["device", "threads", "m"], sort=False).ms.median().reset_index()
-        threads = sorted(mt.threads.unique())
-        fig, axes = plt.subplots(1, len(threads), figsize=(4.5 * len(threads), 4.2), sharey=True, squeeze=False)
-        for ax, T in zip(axes[0], threads):
-            _device_lines(ax, mt[mt.threads == T], "m", "ms")
-            ax.set_title(f"{T} reader thread{'s' if T > 1 else ''}"); ax.set_xlabel("experts read (m)")
-        axes[0, 0].set_ylabel("median ms"); axes[0, 0].legend()
-        fig.suptitle("Read latency for m experts (microbenchmark)")
-        fig.tight_layout()
-        figs["read_latency"] = fig
-
-    c = rs.table(None, "calls_by_m", docs)
-    if len(c):
-        c = c[c.phase == "decode"]
-        modes = list(dict.fromkeys(c["mode"]))
-        fig, axes = plt.subplots(1, len(modes), figsize=(4.5 * len(modes), 4.2), sharey=True, squeeze=False)
-        for ax, mode in zip(axes[0], modes):
-            _device_lines(ax, c[c["mode"] == mode], "m", "t_moe_ms")
-            ax.set_title(mode); ax.set_xlabel("misses in the call (m)")
-        axes[0, 0].set_ylabel("median MoE-layer ms"); axes[0, 0].legend()
-        fig.suptitle("MoE layer time per decode call, by number of misses")
-        fig.tight_layout()
-        figs["moe_time"] = fig
-
-    r = rs.table(None, "runs", docs)
-    if len(r):
-        fig, axes = plt.subplots(1, 2, figsize=(12, 4.2))
-        _grouped_bars(axes[0], r, "mode", "decode_tok_s"); axes[0].set_ylabel("tokens / s")
-        axes[0].set_title("Decode throughput")
-        _grouped_bars(axes[1], r, "mode", "io_s"); axes[1].set_ylabel("s")
-        axes[1].set_title("Wall time inside expert reads")
-        axes[0].legend()
-        fig.tight_layout()
-        figs["throughput"] = fig
-    return figs
-
-
-def axis5(docs):
-    figs = {}
-    rep, run = rs.table(None, "replay", docs), rs.table(None, "runs", docs)
-    strategies = list(dict.fromkeys(list(rep.get("strategy", [])) + list(run.get("strategy", []))))
-    if not strategies:
-        return figs
-    fig, axes = plt.subplots(1, len(strategies), figsize=(5 * len(strategies), 4.3), sharey=True, squeeze=False)
-    for ax, st in zip(axes[0], strategies):
-        if len(rep):
-            _device_lines(ax, rep[rep.strategy == st], "B", "hit_rate", "-", "o", " · replay")
-        if len(run):
-            _device_lines(ax, run[run.strategy == st], "B", "hit_rate", "none", "*", " · timed run", ms=12)
-        ax.set_title(st); ax.set_xlabel("expert budget B in fast memory")
-    axes[0, 0].set_ylabel("hit rate"); axes[0, 0].legend()
-    fig.suptitle("Tiering strategies: hit rate vs budget")
-    fig.tight_layout()
-    figs["hit_rate"] = fig
-
-    if len(run):
-        rows = [("decode_tok_s", "decode tokens / s"), ("ttft_mean_s", "mean TTFT (s)"),
-                ("startup_s", "startup preload (s)")]
-        fig, axes = plt.subplots(len(rows), len(strategies), figsize=(5 * len(strategies), 3.4 * len(rows)),
-                                 sharey="row", squeeze=False)
-        for j, st in enumerate(strategies):
-            for i, (col, yl) in enumerate(rows):
-                ax = axes[i, j]
-                _device_lines(ax, run[run.strategy == st], "B", col)
-                ax.set_ylabel(yl if j == 0 else "")
-                if i == 0:
-                    ax.set_title(st)
-                if i == len(rows) - 1:
-                    ax.set_xlabel("expert budget B in fast memory")
-        axes[0, 0].legend()
-        fig.suptitle("Tiering strategies: timed runs")
-        fig.tight_layout()
-        figs["timing"] = fig
-
-    # Windows only: the same runs with and without the RAM tier between VRAM and disk.
-    alt = rs.table(None, "runs_all", docs)
-    if len(alt) and "ram_tier" in alt:
-        alt = alt.assign(group=alt.strategy + "\nB=" + alt.B.astype(int).astype(str))
-        order = list(dict.fromkeys(alt.sort_values(["B"], kind="stable").group))
-        devices = list(dict.fromkeys(alt.device))
-        three = alt[alt.ram_tier > 0]
-        fig, axes = plt.subplots(1, 2, figsize=(14, 4.5))
-        bars = [(dev, tier) for dev in devices for tier in ("two", "three")]
-        width = 0.8 / len(bars)
-        for i, (dev, tier) in enumerate(bars):
-            d = alt[(alt.device == dev) & ((alt.ram_tier > 0) == (tier == "three"))].set_index("group").reindex(order)
-            n = int(three[three.device == dev].ram_tier.max()) if (three.device == dev).any() else 0
-            label = _label(dev) + (f" · + RAM tier ({n} experts)" if tier == "three" else " · fast memory + disk")
-            pos = np.arange(len(order)) + (i - (len(bars) - 1) / 2) * width
-            axes[0].bar(pos, d.decode_tok_s.to_numpy(dtype=float), width * 0.92, color=COLORS.get(dev, "grey"),
-                        alpha=1.0 if tier == "two" else 0.55, hatch=None if tier == "two" else "//",
-                        edgecolor="white", label=label)
-        axes[0].set_xticks(np.arange(len(order))); axes[0].set_xticklabels(order)
-        axes[0].grid(axis="x", visible=False)
-        axes[0].set_ylabel("decode tokens / s"); axes[0].set_title("Decode throughput with and without a RAM tier")
-        axes[0].legend()
-        _grouped_bars(axes[1], three, "group", "ram_hit_rate", order)
-        axes[1].set_xticklabels(order, rotation=0, ha="center")
-        axes[1].set_ylim(0, 1); axes[1].set_ylabel("share of fast-tier misses served from RAM")
-        axes[1].set_title("RAM-tier hit rate")
-        axes[1].legend()
-        fig.suptitle("Three tiers (fast memory / RAM / disk), Windows only")
-        fig.tight_layout()
-        figs["ram_tier"] = fig
-    return figs
-
-
-def axis6(docs):
     figs = {}
     p = rs.table(None, "prediction", docs)
     if len(p):
@@ -396,6 +242,7 @@ def axis6(docs):
         figs["prediction"] = fig
 
     r = rs.table(None, "runs", docs)
+    r = r[r.threads == 1] if len(r) else r               # single reader thread (drops P8-d2-T4)
     if len(r):
         modes = list(dict.fromkeys(r["mode"]))
         fig, axes = plt.subplots(1, 3, figsize=(18, 4.5))
@@ -412,7 +259,7 @@ def axis6(docs):
     return figs
 
 
-def axis7(docs):
+def axis5(docs):
     figs = {}
     r = rs.table(None, "runs", docs)
     if not len(r):
@@ -443,8 +290,7 @@ def axis7(docs):
 
 AXES = {
     "axis-1-cache-capacity": axis1, "axis-2-eviction-policies": axis2, "axis-3-prefill-chunking": axis3,
-    "axis-4-io-compute-overlap": axis4, "axis-5-memory-tiering": axis5,
-    "axis-6-router-prefetching": axis6, "axis-7-batch-contention": axis7,
+    "axis-4-router-prefetching": axis4, "axis-5-batch-contention": axis5,
 }
 
 
