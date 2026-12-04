@@ -431,8 +431,6 @@ results; hit rates are unaffected:
   so the hit-rate curve stops there. We report no numbers beyond it.
 - **One cache size for policies.** Axis 2 compares the policies at K = 256 only.
 - **One prompt set and one seed per axis.** Differences of about one point are noise.
-- **Warm page cache.** Reads bypass the OS page cache, but we could not flush it (`sudo purge`)
-  before runs. The effect is small.
 - **Not a controlled cross-device comparison:** MLX F16 vs PyTorch BF16 on different hardware.
 - **Model-specific.** OLMoE has no shared expert and does not normalise top-k probabilities.
 
