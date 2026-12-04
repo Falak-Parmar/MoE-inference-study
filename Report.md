@@ -136,7 +136,7 @@ memory stops paying?
   fit in memory.
 - **Workload:** 12 mixed requests (math, code, chat, writing), 64 new tokens each.
 - **Policy:** LRU.
-- **Measured:** decode and prefill hit rate, distinct experts in a window of τ tokens, tokens per
+- **Measured:** decode and prefill hit rate, tokens per
   second, and the share of wall time spent reading experts.
 
 ![Hit rate vs K](experiments/axis-1-cache-capacity/figures/hit_rate_vs_K.png)
